@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Test growth-center task listing, claiming and the automation switch surface."""
 import sys
+import json
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # Allow direct execution.
@@ -152,7 +153,7 @@ class SweepTests(unittest.TestCase):
 
     def test_single_failure_does_not_abort(self):
         default_tasks = [raw_task("chat_5", current=5, target=5),
-                         raw_task("create_canvas", current=1, target=1)]
+                         raw_task("automation_1", current=1, target=1)]
         fake = FakeGrowth(default_tasks, [])
         fake.claims["chat_5"] = None
         original_transport = fake.transport
@@ -164,13 +165,13 @@ class SweepTests(unittest.TestCase):
 
         fake.transport = flaky
         summary = with_fake(fake, growth_tasks.sweep_account, "tok")
-        self.assertEqual(summary["claimed"], ["create_canvas"])
+        self.assertEqual(summary["claimed"], ["automation_1"])
         self.assertEqual(summary["errors"], 1)
         self.assertFalse(summary["ok"])
 
     def test_account_restriction_aborts_remaining_claims(self):
         default_tasks = [raw_task("chat_5", current=5, target=5),
-                         raw_task("create_canvas", current=1, target=1)]
+                         raw_task("template_5", current=1, target=1)]
         fake = FakeGrowth(default_tasks, [])
         original_transport = fake.transport
 
@@ -185,7 +186,7 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(summary["errors"], 1)
         self.assertEqual(summary["error"]["code"], 11140)
         self.assertEqual(summary["claimed"], [])
-        self.assertEqual(fake.requests_to("/activity/growth/tasks/create_canvas/claim"), [])
+        self.assertEqual(fake.requests_to("/activity/growth/tasks/template_5/claim"), [])
 
     def test_idempotent_second_pass_makes_no_write(self):
         tasks = [raw_task("chat_5", current=5, target=5, accept="claimed")]
@@ -249,6 +250,15 @@ class StoreSwitchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ControlStore(self.path)
 
+    def test_retired_growth_codes_are_dropped(self):
+        # 下线任务码残留在旧库里不能阻断启动：读取时丢弃，下一次写入后库里不再保留。
+        self.store._update(None, lambda state: state["credentials"].setdefault(
+            "acct", {"enabled": True}).update(growth_auto={"chat_5": True, "Sequential_Tasks_5": True}))
+        reopened = ControlStore(self.path)
+        self.assertEqual(reopened.snapshot()["credentials"]["acct"]["growth_auto"], {"chat_5": True})
+        reopened.set_growth_auto("acct", {"chat_5": True})
+        row = reopened._db.execute("SELECT payload FROM control WHERE id=1").fetchone()
+        self.assertEqual(json.loads(row[0])["credentials"]["acct"]["growth_auto"], {"chat_5": True})
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
